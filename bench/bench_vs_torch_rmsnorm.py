@@ -1,5 +1,6 @@
 # bench/bench_vs_torch_rmsnorm.py
 import os
+import json
 import torch
 import msnorm_ext
 from datetime import datetime
@@ -27,7 +28,6 @@ def max_err_ours_vs_torch(x_gpu, w_gpu_or_empty, eps, block_size):
     return (y_ours - y_ref).abs().max().item()
 
 def time_ours_ms(x_gpu, w_gpu_or_empty, eps, block_size, warmup, iters):
-    #our function
     for _ in range(warmup):
         _ = msnorm_ext.msnorm_forward(x_gpu, w_gpu_or_empty, eps, block_size)
     torch.cuda.synchronize()
@@ -42,7 +42,6 @@ def time_ours_ms(x_gpu, w_gpu_or_empty, eps, block_size, warmup, iters):
     return start.elapsed_time(end) / iters
 
 def time_torch_ms(x_gpu, w_torch_or_none, eps, warmup, iters):
-    #normal way
     for _ in range(warmup):
         _ = torch_rmsnorm(x_gpu, w_torch_or_none, eps)
     torch.cuda.synchronize()
@@ -82,12 +81,13 @@ def main():
 
     script_path = os.path.abspath(__file__)
     script_dir = os.path.dirname(script_path)
-    # ===== 修改开始：输出到 bench/res 并加时间戳 =====
     res_dir = os.path.join(script_dir, "res")
     os.makedirs(res_dir, exist_ok=True)
+
     base_name = os.path.splitext(os.path.basename(script_path))[0]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_path = os.path.join(res_dir, f"{base_name}_{timestamp}.txt")
+    out_txt = os.path.join(res_dir, f"{base_name}_{timestamp}.txt")
+    out_json = os.path.join(res_dir, f"{base_name}_{timestamp}.json")
 
     device = torch.cuda.get_device_name(0)
 
@@ -100,10 +100,30 @@ def main():
     ok = True
     torch.manual_seed(0)
 
+    # JSON payload (structured)
+    payload = {
+        "meta": {
+            "device": device,
+            "eps": eps,
+            "thresh": thresh,
+            "warmup": warmup,
+            "iters": iters,
+            "block_sizes": block_sizes,
+            "shapes": shapes,
+            "timestamp": timestamp,
+        },
+        "results": {
+            "weight_true": [],
+            "weight_false": [],
+        }
+    }
+
     for use_weight in [True, False]:
         lines.append(f"[weight={use_weight}]")
+        json_bucket = "weight_true" if use_weight else "weight_false"
+
         for shape in shapes:
-            M, D = int(shape[0]), int(shape[-1]) if len(shape) == 2 else int(shape[-1])
+            D = int(shape[-1])
 
             # build inputs on GPU
             x_gpu = torch.randn(*shape, device="cuda", dtype=torch.float32)
@@ -117,6 +137,12 @@ def main():
 
             gb = approx_gbytes_per_call(shape, use_weight)
             lines.append(f"shape={shape} approx_bytes={gb:.6f} GB/call")
+
+            shape_entry = {
+                "shape": list(shape),
+                "approx_gb_per_call": gb,
+                "rows": []
+            }
 
             for bs in block_sizes:
                 # correctness
@@ -137,18 +163,38 @@ def main():
                     f"torch={torch_ms:.4f} ms ({torch_bw:.2f} GB/s)  "
                     f"speedup={speedup:.2f}x  max_err={err:.3e}"
                 )
+
+                shape_entry["rows"].append({
+                    "block_size": bs,
+                    "ours_ms": ours_ms,
+                    "torch_ms": torch_ms,
+                    "speedup": speedup,
+                    "ours_gbps": ours_bw,
+                    "torch_gbps": torch_bw,
+                    "max_err": err,
+                })
+
+            payload["results"][json_bucket].append(shape_entry)
             lines.append("")
+
         lines.append("")
 
     lines.append("RESULT: OK" if ok else "RESULT: FAIL")
 
-    with open(out_path, "w", encoding="utf-8") as f:
+    # Write TXT
+    with open(out_txt, "w", encoding="utf-8") as f:
         for s in lines:
             f.write(s + "\n")
 
+    # Write JSON
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+    # Print to console
     for s in lines:
         print(s)
-    print(f"[written] {out_path}")
+    print(f"[written] {out_txt}")
+    print(f"[written] {out_json}")
 
     if not ok:
         raise SystemExit(1)
