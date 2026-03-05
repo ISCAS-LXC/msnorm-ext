@@ -8,3 +8,6 @@ build/
 *.log
 *.txt
 .DS_Store
+*.nsys-rep
+*.sqlite
+bench/res/

@@ -1,0 +1,25 @@
+{
+  "device": "NVIDIA A100-PCIE-40GB",
+  "eps": 1e-05,
+  "warmup": 20,
+  "iters": 100,
+  "block_sizes": [
+    32,
+    64,
+    128,
+    256,
+    512
+  ],
+  "shapes": [
+    [
+      8192,
+      1024
+    ],
+    [
+      4096,
+      4096
+    ]
+  ],
+  "timestamp": "20260305_111303",
+  "run_dir": "/home/dongfeng/Project1/msnorm-ext/bench/res/nsys_profile_vs_torch_20260305_111303"
+}
